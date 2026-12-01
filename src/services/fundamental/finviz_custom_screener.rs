@@ -130,6 +130,9 @@ pub fn number_covert(text: &str) -> Option<f64> {
 
 /// A single screener page: its header row, its data rows and the number of
 /// pages the screener reports.
+/// Finviz serves 20 rows per screener page.
+const PAGE_SIZE: usize = 20;
+
 pub struct ScreenerPage {
     pub headers: Vec<String>,
     pub rows: Vec<FinvizRow>,
@@ -147,16 +150,11 @@ pub fn parse_screener_page(
         return None;
     }
 
-    let table_selector = Selector::parse("table.screener_table").expect("valid selector");
-    let row_selector = Selector::parse("tr").expect("valid selector");
-    let table = document.select(&table_selector).next()?;
-    let table_rows: Vec<ElementRef> = table.select(&row_selector).collect();
-
     let headers = match known_headers {
         Some(headers) => headers.to_vec(),
-        None => parse_table_header(table_rows.first().copied()?),
+        None => parse_table_header(&document),
     };
-    let rows = parse_table_rows(&table_rows, &headers, limit);
+    let rows = parse_table_rows(&document, &headers, limit);
 
     Some(ScreenerPage {
         headers,
@@ -165,26 +163,42 @@ pub fn parse_screener_page(
     })
 }
 
+/// Finviz shows `#1 / 1317 Total` above the grid; pages hold [`PAGE_SIZE`] rows.
 fn parse_page_count(document: &Html) -> usize {
-    let option_selector = Selector::parse("#pageSelect option").expect("valid selector");
-    document.select(&option_selector).count()
+    let count_selector = Selector::parse(".fv-table_toolbar-count").expect("valid selector");
+    let total = document
+        .select(&count_selector)
+        .next()
+        .map(|element| element.text().collect::<String>())
+        .and_then(|text| {
+            text.split_whitespace()
+                .take_while(|word| *word != "Total")
+                .last()
+                .and_then(|word| word.replace(',', "").parse::<usize>().ok())
+        })
+        .unwrap_or(0);
+    total.div_ceil(PAGE_SIZE)
 }
 
-fn parse_table_header(header_row: ElementRef) -> Vec<String> {
-    let cell_selector = Selector::parse("th").expect("valid selector");
-    header_row
+/// Header labels in display order, minus the leading `No.` column. Each header
+/// also carries a `-short` label span, which is skipped.
+fn parse_table_header(document: &Html) -> Vec<String> {
+    let cell_selector =
+        Selector::parse("[role=columnheader] .fv-table_header-label").expect("valid selector");
+    document
         .select(&cell_selector)
         .skip(1)
         .map(|cell| cell.text().collect::<String>().trim().to_string())
         .collect()
 }
 
-/// Port of the patched `_get_table`: skip the header row, skip the leading
-/// row-number cell, and read the ticker from its attribute instead of the text.
-fn parse_table_rows(table_rows: &[ElementRef], headers: &[String], limit: i64) -> Vec<FinvizRow> {
-    let cell_selector = Selector::parse("td").expect("valid selector");
-    let data_rows = table_rows.iter().skip(1);
-    let data_rows: Vec<&ElementRef> = if limit == -1 {
+/// Skip the leading row-number cell and read the ticker from its attribute
+/// instead of the text.
+fn parse_table_rows(document: &Html, headers: &[String], limit: i64) -> Vec<FinvizRow> {
+    let row_selector = Selector::parse("div.fv-table_row").expect("valid selector");
+    let cell_selector = Selector::parse("[role=gridcell]").expect("valid selector");
+    let data_rows = document.select(&row_selector);
+    let data_rows: Vec<ElementRef> = if limit == -1 {
         data_rows.collect()
     } else {
         data_rows.take(limit.max(0) as usize).collect()
@@ -216,21 +230,25 @@ fn parse_table_rows(table_rows: &[ElementRef], headers: &[String], limit: i64) -
 mod tests {
     use super::*;
 
-    const DOUBLED_TICKER_CELL: &str = r#"
-    <td align="left" data-boxover-company="NVIDIA Corp" data-boxover-ticker="NVDA" height="10">
-      <span><a class="company-ticker" href="stock?t=NVDA"><span>N</span></a>
-      <a class="tab-link" href="stock?t=NVDA">NVDA</a></span>
-    </td>
-    "#;
+    const TICKER_CELL: &str = r#"<div role="gridcell" data-column-id="ticker" data-ticker="NVDA"><a href="/quote?t=NVDA"><span>N</span>NVDA</a></div>"#;
 
-    fn page_html(body: &str) -> String {
+    fn row_html(market_cap: &str) -> String {
+        format!(
+            r#"<div class="fv-table_row" role="row"><div role="gridcell">1</div>{TICKER_CELL}<div role="gridcell">NVIDIA Corp</div><div role="gridcell">{market_cap}</div></div>"#
+        )
+    }
+
+    fn page_html(total: &str, body: &str) -> String {
         format!(
             r#"<html><body>
-            <select id="pageSelect"><option>1</option></select>
-            <table class="screener_table">
-              <tr><th>No.</th><th>Ticker</th><th>Company</th><th>Market Cap</th></tr>
-              {body}
-            </table>
+            <p class="fv-table_toolbar-count">#1 / {total} Total</p>
+            <div role="row">
+              <div role="columnheader"><span class="fv-table_header-label">No.</span></div>
+              <div role="columnheader"><span class="fv-table_header-label">Ticker</span></div>
+              <div role="columnheader"><span class="fv-table_header-label">Company</span></div>
+              <div role="columnheader"><span class="fv-table_header-label">Market Cap</span><span class="fv-table_header-label-short">Mkt Cap</span></div>
+            </div>
+            {body}
             </body></html>"#
         )
     }
@@ -248,13 +266,11 @@ mod tests {
 
     #[test]
     fn parses_ticker_without_the_logo_letter() {
-        let html = page_html(&format!(
-            "<tr><td>1</td>{DOUBLED_TICKER_CELL}<td>NVIDIA Corp</td><td>3.2B</td></tr>"
-        ));
+        let html = page_html("1,317", &row_html("3.2B"));
 
         let page = parse_screener_page(&html, None, -1).expect("page");
 
-        assert_eq!(page.page_count, 1);
+        assert_eq!(page.page_count, 66);
         assert_eq!(page.headers, ["Ticker", "Company", "Market Cap"]);
         assert_eq!(page.rows.len(), 1);
         assert_eq!(page.rows[0].get("Ticker").unwrap().text(), Some("NVDA"));
@@ -266,8 +282,8 @@ mod tests {
 
     #[test]
     fn truncates_rows_to_the_limit() {
-        let row = format!("<tr><td>1</td>{DOUBLED_TICKER_CELL}<td>NVIDIA</td><td>3.2B</td></tr>");
-        let html = page_html(&format!("{row}{row}{row}"));
+        let row = row_html("3.2B");
+        let html = page_html("3", &format!("{row}{row}{row}"));
 
         let page = parse_screener_page(&html, None, 2).expect("page");
 
@@ -276,8 +292,7 @@ mod tests {
 
     #[test]
     fn returns_nothing_when_the_screener_reports_no_pages() {
-        let html = r#"<html><body><table class="screener_table"></table></body></html>"#;
-
-        assert!(parse_screener_page(html, None, -1).is_none());
+        assert!(parse_screener_page(&page_html("0", ""), None, -1).is_none());
+        assert!(parse_screener_page("<html></html>", None, -1).is_none());
     }
 }

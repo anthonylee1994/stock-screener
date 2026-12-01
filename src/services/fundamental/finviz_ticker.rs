@@ -8,7 +8,8 @@ use scraper::{ElementRef, Selector};
 /// cell text becomes values like `NNVDA` instead of `NVDA`. Prefer the explicit
 /// ticker attribute or the tab-link text when present.
 pub fn extract_ticker_from_cell(cell: ElementRef) -> String {
-    if let Some(attribute_ticker) = cell.value().attr("data-boxover-ticker") {
+    let attributes = ["data-ticker", "data-boxover-ticker"];
+    if let Some(attribute_ticker) = attributes.iter().find_map(|name| cell.value().attr(name)) {
         let attribute_ticker = attribute_ticker.trim();
         if !attribute_ticker.is_empty() {
             return attribute_ticker.to_string();

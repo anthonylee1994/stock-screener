@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::services::fundamental::finviz_custom_screener::{FinvizRow, parse_screener_page};
 
-const SCREENER_URL: &str = "https://finviz.com/screener.ashx";
+const SCREENER_URL: &str = "https://finviz.com/screener";
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_4) \
 AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0.4044.138 Safari/537.36";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
