@@ -128,11 +128,11 @@ pub fn number_covert(text: &str) -> Option<f64> {
     body.parse::<f64>().ok().map(|value| value * factor)
 }
 
-/// A single screener page: its header row, its data rows and the number of
-/// pages the screener reports.
 /// Finviz serves 20 rows per screener page.
 const PAGE_SIZE: usize = 20;
 
+/// A single screener page: its header row, its data rows and the number of
+/// pages the screener reports.
 pub struct ScreenerPage {
     pub headers: Vec<String>,
     pub rows: Vec<FinvizRow>,
