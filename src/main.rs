@@ -1,4 +1,5 @@
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    stock_screener::app::run().await
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    app::configure().run()
 }

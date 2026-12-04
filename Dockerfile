@@ -1,4 +1,4 @@
-FROM rust:1.95-bookworm AS builder
+FROM rust:1.99-bookworm AS builder
 
 WORKDIR /app
 
@@ -25,6 +25,8 @@ COPY --from=builder /app/target/release/update_stocks /usr/local/bin/update_stoc
 
 RUN mkdir -p /app/data && ln -s /app/data /data
 
+# Laravel listens on 127.0.0.1:8000 unless told otherwise.
+ENV SERVER_HOST=0.0.0.0 SERVER_PORT=3000
 EXPOSE 3000
 
 CMD ["stock-screener"]

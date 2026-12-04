@@ -1,32 +1,17 @@
 //! HTTP route handlers.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
-use axum::Json;
-use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Query, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::extract::Query;
+use laravel::prelude::{Inject, IntoResponse, Json, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::services::api::screener_request::Payload;
 use crate::services::api::screener_service::ScreenerService;
 use crate::utils::stock_database::StockDatabase;
 
-#[derive(Clone)]
-pub struct AppState {
-    pub service: Arc<ScreenerService<StockDatabase>>,
-}
-
-pub fn routes(state: AppState) -> Router {
-    Router::new()
-        .route("/screener", get(screener))
-        .route("/auth", post(auth))
-        .with_state(state)
-}
+type Service = Inject<ScreenerService<StockDatabase>>;
 
 /// Query parameters first, then a JSON body if one was sent, so the body wins.
 fn get_request_payload(query: HashMap<String, String>, body: &Bytes) -> Payload {
@@ -40,13 +25,13 @@ fn get_request_payload(query: HashMap<String, String>, body: &Bytes) -> Payload 
     payload
 }
 
-async fn screener(
-    State(state): State<AppState>,
+pub async fn screener(
+    service: Service,
     Query(query): Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
     let payload = get_request_payload(query, &body);
-    if !state.service.is_authorized(&payload) {
+    if !service.is_authorized(&payload) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({"error": "Unauthorized"})),
@@ -54,7 +39,6 @@ async fn screener(
             .into_response();
     }
 
-    let service = state.service.clone();
     let response = tokio::task::spawn_blocking(move || service.get_screener_response(&payload))
         .await
         .expect("screener task does not panic");
@@ -72,13 +56,13 @@ async fn screener(
     }
 }
 
-async fn auth(
-    State(state): State<AppState>,
+pub async fn auth(
+    service: Service,
     Query(query): Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
     let payload = get_request_payload(query, &body);
-    Json(json!({"authorized": state.service.is_authorized(&payload)})).into_response()
+    Json(json!({"authorized": service.is_authorized(&payload)})).into_response()
 }
 
 #[cfg(test)]

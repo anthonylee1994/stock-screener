@@ -1,6 +1,6 @@
 # Stock Screener API
 
-Rust API for an integrated US stock screener, built on `axum`. It combines
+Rust API for an integrated US stock screener, built on Laravel Rust 0.2 (`laravel-rust`). It combines
 Finviz fundamental screening and quote data, Yahoo Finance technical
 indicators, and a weighted total score.
 
@@ -32,10 +32,13 @@ indicators, and a weighted total score.
 ```text
 src/
   main.rs                Web server entrypoint
-  app.rs                 Router, CORS and startup wiring
+  app.rs                 Laravel application wiring (services, routes)
   models.rs              StockRow / TechnicalRow and their SQLite mapping
   bin/update_stocks.rs   Manual refresh command
   controllers/           HTTP route handlers
+  routes/api.rs          Route list (`/screener`, `/auth`; `/up` health check)
+  config/cors.rs         CORS for the API routes
+  testing.rs             Test application used by `#[laravel::test]`
   services/
     api/                 API request/response orchestration
     common/              Shared scoring and normalization helpers
@@ -58,7 +61,7 @@ cargo run --release
 The server listens on:
 
 ```text
-http://localhost:3000
+http://localhost:8000
 ```
 
 On startup, the app initializes the configured SQLite database. If the
@@ -75,7 +78,8 @@ cargo run --release --bin update_stocks -- --limit 10000
 
 | Variable         | Default            | Description                      |
 | ---------------- | ------------------ | -------------------------------- |
-| `PORT`           | `3000`             | Port the HTTP server binds to.   |
+| `SERVER_PORT`    | `8000`             | Port the HTTP server binds to.   |
+| `SERVER_HOST`    | `127.0.0.1`        | Address the HTTP server binds to.|
 | `SQLITE_DB_PATH` | `./data/db.sqlite` | SQLite database path for stocks. |
 | `API_TOKEN`      | unset              | Token every request must supply. |
 
@@ -115,7 +119,7 @@ Checks whether the supplied API token is valid.
 Request:
 
 ```bash
-curl -X POST "http://localhost:3000/auth" \
+curl -X POST "http://localhost:8000/auth" \
   -H "Content-Type: application/json" \
   -d '{"api_token":"YOUR_API_TOKEN"}'
 ```
@@ -133,43 +137,43 @@ Response:
 Default screener:
 
 ```bash
-curl "http://localhost:3000/screener?api_token=YOUR_API_TOKEN"
+curl "http://localhost:8000/screener?api_token=YOUR_API_TOKEN"
 ```
 
 Technology large-cap stocks sorted by volume:
 
 ```bash
-curl "http://localhost:3000/screener?api_token=YOUR_API_TOKEN&sector=Technology&market_cap=large&order=volume"
+curl "http://localhost:8000/screener?api_token=YOUR_API_TOKEN&sector=Technology&market_cap=large&order=volume"
 ```
 
 Sort by daily change percent:
 
 ```bash
-curl "http://localhost:3000/screener?api_token=YOUR_API_TOKEN&order=change_percent"
+curl "http://localhost:8000/screener?api_token=YOUR_API_TOKEN&order=change_percent"
 ```
 
 Search by ticker or company name:
 
 ```bash
-curl "http://localhost:3000/screener?api_token=YOUR_API_TOKEN&search=nvidia&order=total_score"
+curl "http://localhost:8000/screener?api_token=YOUR_API_TOKEN&search=nvidia&order=total_score"
 ```
 
 Filter for potential stocks:
 
 ```bash
-curl "http://localhost:3000/screener?api_token=YOUR_API_TOKEN&potential_stock=true"
+curl "http://localhost:8000/screener?api_token=YOUR_API_TOKEN&potential_stock=true"
 ```
 
 Sort by total score ascending:
 
 ```bash
-curl "http://localhost:3000/screener?api_token=YOUR_API_TOKEN&order=total_score&ascend=true"
+curl "http://localhost:8000/screener?api_token=YOUR_API_TOKEN&order=total_score&ascend=true"
 ```
 
 Load the next page for scroll-and-load-more:
 
 ```bash
-curl "http://localhost:3000/screener?api_token=YOUR_API_TOKEN&limit=50&offset=50"
+curl "http://localhost:8000/screener?api_token=YOUR_API_TOKEN&limit=50&offset=50"
 ```
 
 Frontend load-more flow:
@@ -379,4 +383,4 @@ Run:
 docker run --rm -p 3000:3000 -v "$PWD/data:/app/data" stock-screener
 ```
 
-The container serves on `0.0.0.0:${PORT:-3000}`.
+The container serves on `0.0.0.0:3000` (`SERVER_HOST`/`SERVER_PORT` in the Dockerfile).

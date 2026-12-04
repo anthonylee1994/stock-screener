@@ -2,12 +2,12 @@
 
 use std::time::Instant;
 
+use app::init_logging;
+use app::services::fundamental::fundamental_screener_service::FundamentalScreenerService;
+use app::services::integrated::integrated_screener_builder::IntegratedScreenerBuilder;
+use app::services::technical::technical_screener_service::TechnicalScreenerService;
+use app::utils::stock_database::StockDatabase;
 use clap::Parser;
-use stock_screener::app::init_logging;
-use stock_screener::services::fundamental::fundamental_screener_service::FundamentalScreenerService;
-use stock_screener::services::integrated::integrated_screener_builder::IntegratedScreenerBuilder;
-use stock_screener::services::technical::technical_screener_service::TechnicalScreenerService;
-use stock_screener::utils::stock_database::StockDatabase;
 
 const DEFAULT_LIMIT: i64 = 10_000;
 
