@@ -13,7 +13,7 @@
 3. 用收市價計 EMA、ROC、PPO、RSI
 4. 每個技術指標都同成個股票池做百分位排名
 5. 每個時間維度用兩個指標分數取平均
-6. 按長中短線權重加總成 `Technical Score`
+6. 按長中短線權重加總，再拉 curve 到 0-100，得出 `Technical Score`
 7. 最後按 `Technical Score` 由高至低排序
 
 如果某隻股票少過 201 個有效收市價，系統會直接跳過，因為計唔到可靠嘅 EMA200。
@@ -40,8 +40,8 @@
 | `ROC125`         | `(最新收市價 / 126 日前收市價) - 1` | 約 125 個交易日嘅升跌幅，越高代表半年動能越強              |
 | `EMA50Distance`  | `(最新收市價 / EMA50) - 1`          | 價格離 50 日 EMA 有幾遠，越高代表中線越強                  |
 | `ROC20`          | `(最新收市價 / 21 日前收市價) - 1`  | 約 20 個交易日嘅升跌幅，越高代表近月動能越強               |
-| `PPO Slope3`     | `PPO.diff(3) / 3`                   | PPO 近 3 日平均變化，越高代表短線動能轉強                  |
-| `RSI14`          | 14 日 RSI，使用 EMA smoothing       | 0-100 嘅相對強弱指標；呢度係排名用，唔係直接當超買超賣訊號 |
+| `PPO Slope3`     | `(PPO 今日 - PPO 3 日前) / 3`，`PPO = (EMA12 - EMA26) / EMA26 * 100` | PPO 近 3 日平均變化，越高代表短線動能轉強 |
+| `RSI14`          | 14 日 RSI，用 Wilder smoothing（alpha = 1/14）      | 0-100 嘅相對強弱指標；呢度係排名用，唔係直接當超買超賣訊號 |
 
 所有技術指標都係「越大越好」去排名。
 
@@ -70,18 +70,22 @@ Percentile score 係相對排名：
 
 ## Technical Score 點嚟？
 
-`Technical Score` 係三個時間維度分數加權：
+`Technical Score` 係三個時間維度分數加權，再拉 curve 到 0-100：
 
 ```text
-Technical Score =
+Raw Technical Score =
   (Long Term Score * 0.60)
 + (Mid Term Score * 0.30)
 + (Short Term Score * 0.10)
+
+Technical Score = 將 Raw Technical Score 拉 curve 到 0-100
 ```
 
 例子：
 
-> 如果某隻股票 `Long Term Score = 90`、`Mid Term Score = 70`、`Short Term Score = 50`，咁 `Technical Score = 90 * 0.60 + 70 * 0.30 + 50 * 0.10 = 80`。
+> 如果某隻股票 `Long Term Score = 90`、`Mid Term Score = 70`、`Short Term Score = 50`，咁 `Raw Technical Score = 90 * 0.60 + 70 * 0.30 + 50 * 0.10 = 80`；如果成個股票池 raw 最低係 40、最高係 90，`Technical Score = (80 - 40) / (90 - 40) * 100 = 80`。
+
+Curve 係 min-max：raw 最高嗰隻變 100，最低嗰隻變 0；如果得一隻或者全部同分，就全部係 100。
 
 ---
 
@@ -114,11 +118,11 @@ Technical Score =
 完整 screener 會再將技術面分數同基本面分數合成 `Total Score`：
 
 ```text
-Raw Total Score = (Fundamental Score * 0.60) + (Technical Score * 0.40)
+Raw Total Score = (Fundamental Score * 0.75) + (Technical Score * 0.25)
 Total Score = 將 Raw Total Score 拉 curve 到 0-100
 ```
 
-即係 `Technical Score` 係 raw total 其中 40%，再將 raw total 拉到 0-100。最高 raw total 會變 100，最低會變 0。如果技術面資料下載失敗、資料不足，或者計唔到技術分，完整資料仍然可能保留基本面欄位，但 `Total Score` 會係空值。
+即係 `Technical Score` 係 raw total 其中 25%，再將 raw total 拉到 0-100。最高 raw total 會變 100，最低會變 0。如果技術面資料下載失敗、資料不足，或者計唔到技術分，完整資料仍然可能保留基本面欄位，但 `Total Score` 會係空值。
 
 ---
 

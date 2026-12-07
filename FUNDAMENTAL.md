@@ -12,8 +12,9 @@
 2. 清走冇 ticker 嘅無效資料
 3. 將 market cap、估值、增長、回報率、負債等欄位轉成數字
 4. 每個可評分欄位優先喺同 `Sector` 入面做百分位排名；板塊樣本不足先用全股票池排名
-5. 按權重加總成 `Fundamental Score`
-6. 最後按 `Fundamental Score` 由高至低排序
+5. 按權重加總，再拉 curve 到 0-100，得出 `Fundamental Score`
+6. 套用 guardrail 封頂
+7. 最後按 `Fundamental Score` 由高至低排序
 
 **例子：**
 
@@ -25,17 +26,22 @@
 
 有啲指標越大越好，有啲就越細越好。
 
-| 指標            | 方向     | 解讀                                                       |
-| --------------- | -------- | ---------------------------------------------------------- |
-| `Market Cap`    | 越大越好 | 大市值通常代表規模、流動性同抗風險能力較高                 |
-| `ROE`           | 越大越好 | 股東權益回報率越高，代表用股東資本賺錢效率越好（護城河）   |
-| `Gross Margin`  | 越大越好 | 毛利率越高，通常代表定價能力越強（護城河 proxy）           |
-| `EPS Past 5Y`   | 越大越好 | 過去 5 年每股盈利增長越高越好                              |
-| `Sales Past 5Y` | 越大越好 | 過去 5 年收入增長越高越好                                  |
-| `Debt/Equity`   | 越細越好 | 負債相對股本越低，財務槓桿風險越低                         |
-| `PEG`           | 越細越好 | 增長調整後估值越低越好，用嚟做平貴 sanity check             |
+| 指標            | 方向     | 權重 | 解讀                                               |
+| --------------- | -------- | ---- | -------------------------------------------------- |
+| `Market Cap`    | 越大越好 | 0%   | 只計排名分數，唔推高總分                           |
+| `ROE`           | 越大越好 | 15%  | 股東權益回報率，用股東資本賺錢嘅效率（護城河）     |
+| `ROIC`          | 越大越好 | 15%  | 投入資本回報率，反映資本效率                       |
+| `Profit Margin` | 越大越好 | 15%  | 淨利率，反映盈利質素                               |
+| `Gross Margin`  | 越大越好 | 0%   | 毛利率，只計排名分數                               |
+| `EPS Past 5Y`   | 越大越好 | 15%  | 過去 5 年每股盈利增長                              |
+| `Sales Past 5Y` | 越大越好 | 10%  | 過去 5 年收入增長                                  |
+| `Forward P/E`   | 越細越好 | 7%   | 預測市盈率越低越平                                 |
+| `PEG`           | 越細越好 | 7%   | 增長調整後估值越低越好                             |
+| `P/S`           | 越細越好 | 0%   | 市銷率，只計排名分數                               |
+| `P/FCF`         | 越細越好 | 6%   | 自由現金流估值越低越好                             |
+| `Debt/Equity`   | 越細越好 | 10%  | 負債相對股本越低，財務槓桿風險越低                 |
 
-`ROIC`、`Profit Margin`、`Forward P/E`、`P/S`、`P/FCF` 仍然會由 Finviz 攞嚟做顯示，但已經唔再納入 `Fundamental Score` 評分。
+權重 0% 嘅指標仍然會計出 `xxx Score` 俾 API 顯示，但唔會影響 `Fundamental Score`。
 
 ---
 
@@ -60,44 +66,39 @@
 
 ## 總分權重
 
-現時基本面評分主要對齊 Potential Stock 嘅「護城河 + 增長 + 穩健」，再保留 10% `PEG` 做估值 sanity check；`Market Cap` 淨係計排名分數，weight 0，唔推高總分：
+現時權重對齊「AI 半導體 quality momentum」profile：質素 45% / 增長 25% / 估值 20% / 槓桿 10%。
 
-| 指標分數              | 比重    |
-| --------------------- | ------- |
-| `ROE Score`           | **22%** |
-| `EPS Past 5Y Score`   | **22%** |
-| `Gross Margin Score`  | **18%** |
-| `Debt/Equity Score`   | **15%** |
-| `Sales Past 5Y Score` | **13%** |
-| `PEG Score`           | **10%** |
-| `Market Cap Score`    | **0%**  |
+| 類別 | 指標分數                                        | 比重    |
+| ---- | ----------------------------------------------- | ------- |
+| 質素 | `ROE Score` + `ROIC Score` + `Profit Margin Score` | **45%**（各 15%） |
+| 增長 | `EPS Past 5Y Score` (15%) + `Sales Past 5Y Score` (10%) | **25%** |
+| 估值 | `Forward P/E Score` (7%) + `PEG Score` (7%) + `P/FCF Score` (6%) | **20%** |
+| 槓桿 | `Debt/Equity Score`                             | **10%** |
+| -    | `Market Cap` / `Gross Margin` / `P/S Score`     | **0%**  |
 
 公式：
 
 ```text
-Fundamental Score =
-  (ROE Score * 0.22)
-+ (EPS Past 5Y Score * 0.22)
-+ (Gross Margin Score * 0.18)
-+ (Debt/Equity Score * 0.15)
-+ (Sales Past 5Y Score * 0.13)
-+ (PEG Score * 0.10)
-+ (Market Cap Score * 0.00)
+Raw Fundamental Score =
+  (ROE Score * 0.15)
++ (ROIC Score * 0.15)
++ (Profit Margin Score * 0.15)
++ (EPS Past 5Y Score * 0.15)
++ (Sales Past 5Y Score * 0.10)
++ (Forward P/E Score * 0.07)
++ (PEG Score * 0.07)
++ (P/FCF Score * 0.06)
++ (Debt/Equity Score * 0.10)
+
+Fundamental Score = 將 Raw Fundamental Score 拉 curve 到 0-100，再套 guardrail
 ```
 
-即係目前評分最重視：
+Guardrail（拉完 curve 之後封頂）：
 
-1. 護城河 —— `ROE`（資本回報）+ `Gross Margin`（定價力）
-2. 增長 —— `EPS Past 5Y` + `Sales Past 5Y`
-3. 穩健 —— `Debt/Equity`
-4. 估值 sanity check —— `PEG` 只佔 10%，避免極貴增長股霸榜；市值只顯示排名分數，唔直接推高總分
-
-另外有幾條 guardrail：
-
-- `ROE`、`Gross Margin`、`EPS Past 5Y` 三個核心指標入面，至少要有 2 個有效數值；如果少過 2 個，`Fundamental Score` 最高只會係 60 分。
-- `ROE Score`、`Gross Margin Score`、`EPS Past 5Y Score` 三個核心分數平均要至少 70；如果低過 70，`Fundamental Score` 最高只會係 75 分。
-- `ROE Score` 同 `Gross Margin Score`（護城河）平均要至少 55；如果低過 55，`Fundamental Score` 最高只會係 70 分。
-- `PEG Score` 要至少 35；如果低過 35，代表增長調整後估值太貴，`Fundamental Score` 最高只會係 85 分。
+- `ROE`、`ROIC`、`Profit Margin`、`EPS Past 5Y` 四個核心指標入面，至少要有 3 個有效數值；少過 3 個，`Fundamental Score` 最高只會係 60 分。
+- 上面四個核心分數平均要至少 70；低過 70，最高只會係 75 分。
+- `ROE Score`、`ROIC Score`、`Profit Margin Score`（質素）平均要至少 55；低過 55，最高只會係 70 分。
+- `PEG Score` 要至少 35（冇 PEG 當 0）；低過 35 代表增長調整後估值太貴，最高只會係 85 分。
 
 ---
 
@@ -175,7 +176,7 @@ AND
 
 | 分數範圍   | 意思                                                           |
 | ---------- | -------------------------------------------------------------- |
-| **90-100** | 股票池入面基本面排名最前，增長、估值、回報率或者市值有明顯優勢 |
+| **90-100** | 股票池入面基本面排名最前，質素、增長、估值同槓桿都有明顯優勢 |
 | **70-89**  | 基本面偏強，可以優先研究                                       |
 | **50-69**  | 中等，可能某啲指標好、某啲指標拖後腿                           |
 | **30-49**  | 偏弱，喺股票池入面唔突出                                       |
@@ -190,7 +191,7 @@ AND
 完整 screener 會再將基本面分數同技術面分數合成 `Total Score`：
 
 ```text
-Raw Total Score = (Fundamental Score * 0.60) + (Technical Score * 0.40)
+Raw Total Score = (Fundamental Score * 0.75) + (Technical Score * 0.25)
 Total Score = 將 Raw Total Score 拉 curve 到 0-100
 ```
 
