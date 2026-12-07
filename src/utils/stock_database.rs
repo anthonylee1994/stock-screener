@@ -57,7 +57,6 @@ pub struct ScreenerQuery {
 #[derive(Clone)]
 pub struct StockDatabase {
     database_path: PathBuf,
-    query_builder_placeholder: String,
 }
 
 impl Default for StockDatabase {
@@ -76,16 +75,11 @@ impl StockDatabase {
     pub fn new(database_path: impl AsRef<Path>) -> Self {
         StockDatabase {
             database_path: database_path.as_ref().to_path_buf(),
-            query_builder_placeholder: "?".to_string(),
         }
     }
 
     pub fn display_name(&self) -> String {
         self.database_path.display().to_string()
-    }
-
-    fn query_builder(&self) -> StockScreenerQueryBuilder {
-        StockScreenerQueryBuilder::new(&self.query_builder_placeholder)
     }
 
     pub fn connect(&self) -> rusqlite::Result<Connection> {
@@ -128,7 +122,7 @@ impl StockDatabase {
         query: &ScreenerQuery,
     ) -> rusqlite::Result<ScreenerPage> {
         let connection = self.connect()?;
-        let builder = self.query_builder();
+        let builder = StockScreenerQueryBuilder;
 
         let page = if query.tickers.is_empty() {
             let (search_column, total_count) = self.resolve_search_column_and_count(
@@ -189,7 +183,7 @@ impl StockDatabase {
         search: &str,
         potential_stock: bool,
     ) -> rusqlite::Result<(Option<String>, i64)> {
-        let builder = self.query_builder();
+        let builder = StockScreenerQueryBuilder;
         let normalized_search = search.trim();
         if normalized_search.is_empty() {
             let (sql, params) =

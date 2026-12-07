@@ -11,21 +11,19 @@ use crate::utils::stock_schema::{
 };
 use crate::utils::ticker_normalizer::normalize_ticker_list;
 
-pub fn search_condition_sql(column: &str, placeholder: &str) -> String {
-    format!("LOWER(\"{column}\") LIKE {placeholder} ESCAPE '\\'")
+pub fn search_condition_sql(column: &str) -> String {
+    format!("LOWER(\"{column}\") LIKE ? ESCAPE '\\'")
 }
 
 /// Accumulates WHERE fragments and their bound parameters.
 struct ScreenerFilters {
-    placeholder: String,
     where_sql: Vec<String>,
     params: Vec<SqlValue>,
 }
 
 impl ScreenerFilters {
-    fn new(placeholder: &str) -> Self {
+    fn new() -> Self {
         ScreenerFilters {
-            placeholder: placeholder.to_string(),
             // Rows without a total score, or too thin to trade, never surface.
             where_sql: vec![
                 format!("{} IS NOT NULL", quote_identifier(TOTAL_SCORE_COLUMN)),
@@ -39,27 +37,20 @@ impl ScreenerFilters {
         if sector == "All" {
             return;
         }
-        self.where_sql
-            .push(format!("\"Sector\" = {}", self.placeholder));
+        self.where_sql.push("\"Sector\" = ?".to_string());
         self.params.push(SqlValue::Text(sector.to_string()));
     }
 
     fn add_market_cap(&mut self, market_cap: &str) {
         let (min_cap, max_cap) = market_cap_range(market_cap);
         if let Some(min_cap) = min_cap {
-            self.where_sql.push(format!(
-                "{} >= {}",
-                quote_identifier(MARKET_CAP_COLUMN),
-                self.placeholder
-            ));
+            self.where_sql
+                .push(format!("{} >= ?", quote_identifier(MARKET_CAP_COLUMN)));
             self.params.push(SqlValue::Integer(min_cap));
         }
         if let Some(max_cap) = max_cap {
-            self.where_sql.push(format!(
-                "{} < {}",
-                quote_identifier(MARKET_CAP_COLUMN),
-                self.placeholder
-            ));
+            self.where_sql
+                .push(format!("{} < ?", quote_identifier(MARKET_CAP_COLUMN)));
             self.params.push(SqlValue::Integer(max_cap));
         }
     }
@@ -76,14 +67,13 @@ impl ScreenerFilters {
     fn add_search(&mut self, search_column: Option<&str>, like_value: &str) {
         match search_column {
             Some(column) => {
-                self.where_sql
-                    .push(search_condition_sql(column, &self.placeholder));
+                self.where_sql.push(search_condition_sql(column));
                 self.params.push(SqlValue::Text(like_value.to_string()));
             }
             None => {
                 let conditions: Vec<String> = SEARCH_COLUMNS
                     .iter()
-                    .map(|column| search_condition_sql(column, &self.placeholder))
+                    .map(|column| search_condition_sql(column))
                     .collect();
                 self.where_sql
                     .push(format!("({})", conditions.join(" OR ")));
@@ -95,28 +85,13 @@ impl ScreenerFilters {
     }
 }
 
-pub struct StockScreenerQueryBuilder {
-    pub placeholder: String,
-}
-
-impl Default for StockScreenerQueryBuilder {
-    fn default() -> Self {
-        StockScreenerQueryBuilder {
-            placeholder: "?".to_string(),
-        }
-    }
-}
+#[derive(Default)]
+pub struct StockScreenerQueryBuilder;
 
 /// A statement and the parameters bound to it.
 pub type Query = (String, Vec<SqlValue>);
 
 impl StockScreenerQueryBuilder {
-    pub fn new(placeholder: &str) -> Self {
-        StockScreenerQueryBuilder {
-            placeholder: placeholder.to_string(),
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn build_screener_query(
         &self,
@@ -156,7 +131,7 @@ impl StockScreenerQueryBuilder {
         potential_stock: bool,
         search_column: Option<&str>,
     ) -> ScreenerFilters {
-        let mut filters = ScreenerFilters::new(&self.placeholder);
+        let mut filters = ScreenerFilters::new();
         filters.add_sector(sector);
         filters.add_market_cap(market_cap);
         filters.add_potential_stock(potential_stock);
@@ -182,11 +157,7 @@ impl StockScreenerQueryBuilder {
         }
 
         let (where_sql, params) = self.build_ticker_filter(&normalized_tickers);
-        let filters = ScreenerFilters {
-            placeholder: self.placeholder.clone(),
-            where_sql,
-            params,
-        };
+        let filters = ScreenerFilters { where_sql, params };
         self.build_select_query(&filters, order, ascend, limit, offset)
     }
 
@@ -201,11 +172,7 @@ impl StockScreenerQueryBuilder {
     }
 
     fn build_ticker_filter(&self, tickers: &[String]) -> (Vec<String>, Vec<SqlValue>) {
-        let placeholders = tickers
-            .iter()
-            .map(|_| self.placeholder.clone())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let placeholders = vec!["?"; tickers.len()].join(", ");
         let where_sql = vec![format!("UPPER(\"Ticker\") IN ({placeholders})")];
         let params = tickers
             .iter()
@@ -228,11 +195,9 @@ impl StockScreenerQueryBuilder {
         let query = format!(
             "SELECT {} FROM \"{STOCKS_TABLE}\" WHERE {} \
              ORDER BY {quoted_order} IS NULL, {quoted_order} {direction}, \"Ticker\" ASC \
-             LIMIT {} OFFSET {}",
+             LIMIT ? OFFSET ?",
             stocks_select_columns_sql(),
             filters.where_sql.join(" AND "),
-            self.placeholder,
-            self.placeholder,
         );
         let mut params = filters.params.clone();
         params.push(SqlValue::Integer(limit.max(0)));
@@ -318,7 +283,7 @@ mod tests {
 
     #[test]
     fn includes_filters_search_sort_and_pagination() {
-        let builder = StockScreenerQueryBuilder::default();
+        let builder = StockScreenerQueryBuilder;
 
         let (query, params) = builder.build_screener_query(
             "Technology",
@@ -355,16 +320,16 @@ mod tests {
 
     #[test]
     fn uses_a_specific_search_column_and_an_open_market_cap() {
-        let builder = StockScreenerQueryBuilder::new("%s");
+        let builder = StockScreenerQueryBuilder;
 
         let (query, params) =
             builder.build_screener_count_query("All", "+Mid", " msft\\ ", false, Some("Company"));
 
-        assert!(!query.contains("\"Sector\" = %s"));
-        assert!(query.contains("\"Market Cap\" >= %s"));
-        assert!(!query.contains("\"Market Cap\" < %s"));
-        assert!(query.contains("LOWER(\"Company\") LIKE %s ESCAPE"));
-        assert!(!query.contains("LOWER(\"Ticker\") LIKE %s ESCAPE"));
+        assert!(!query.contains("\"Sector\" = ?"));
+        assert!(query.contains("\"Market Cap\" >= ?"));
+        assert!(!query.contains("\"Market Cap\" < ?"));
+        assert!(query.contains("LOWER(\"Company\") LIKE ? ESCAPE"));
+        assert!(!query.contains("LOWER(\"Ticker\") LIKE ? ESCAPE"));
         assert_eq!(
             params,
             vec![SqlValue::Integer(2_000_000_000), text("%msft\\\\%")]
@@ -373,7 +338,7 @@ mod tests {
 
     #[test]
     fn normalizes_and_ignores_blank_tickers() {
-        let builder = StockScreenerQueryBuilder::new("%s");
+        let builder = StockScreenerQueryBuilder;
 
         let (query, params) = builder.build_ticker_screener_query(
             &[" aapl ".to_string(), String::new(), "msft".to_string()],
@@ -383,7 +348,7 @@ mod tests {
             -1,
         );
 
-        assert!(query.contains("UPPER(\"Ticker\") IN (%s, %s)"));
+        assert!(query.contains("UPPER(\"Ticker\") IN (?, ?)"));
         assert!(
             query
                 .contains("ORDER BY \"Total Score\" IS NULL, \"Total Score\" DESC, \"Ticker\" ASC")
@@ -401,7 +366,7 @@ mod tests {
 
     #[test]
     fn returns_an_empty_query_without_tickers() {
-        let builder = StockScreenerQueryBuilder::default();
+        let builder = StockScreenerQueryBuilder;
 
         let (query, params) = builder.build_ticker_screener_query(
             &[String::new(), " ".to_string()],
@@ -422,7 +387,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_market_cap_for_an_unknown_sort() {
-        let builder = StockScreenerQueryBuilder::default();
+        let builder = StockScreenerQueryBuilder;
 
         assert_eq!(builder.normalize_sort_column("Quote Volume"), "Volume");
         assert_eq!(
@@ -435,7 +400,7 @@ mod tests {
 
     #[test]
     fn sorts_by_the_target_price_upside_column() {
-        let builder = StockScreenerQueryBuilder::default();
+        let builder = StockScreenerQueryBuilder;
 
         let (query, params) = builder.build_screener_query(
             "All",
@@ -465,7 +430,7 @@ mod tests {
 
     #[test]
     fn sorts_the_change_percent_with_the_quote_fallback() {
-        let builder = StockScreenerQueryBuilder::default();
+        let builder = StockScreenerQueryBuilder;
 
         let (query, _) = builder.build_screener_query(
             "All",
@@ -488,7 +453,7 @@ mod tests {
     #[test]
     fn escapes_like_wildcards() {
         assert_eq!(
-            search_condition_sql("Ticker", "?"),
+            search_condition_sql("Ticker"),
             "LOWER(\"Ticker\") LIKE ? ESCAPE '\\'"
         );
     }
