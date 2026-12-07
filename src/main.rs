@@ -1,5 +1,4 @@
-use std::process::ExitCode;
-
-fn main() -> ExitCode {
-    app::configure().run()
+#[tokio::main]
+async fn main() {
+    app::run().await;
 }

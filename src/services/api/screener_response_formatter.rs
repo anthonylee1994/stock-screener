@@ -4,6 +4,15 @@ use serde_json::{Map, Value, json};
 
 use crate::models::StockRow;
 
+/// `{ "json_key": number-or-null, ... }` for the listed row fields.
+macro_rules! number_fields {
+    ($row:expr, $($field:ident),* $(,)?) => {{
+        let mut fields = Map::new();
+        $(fields.insert(stringify!($field).to_string(), optional_number($row.$field));)*
+        fields
+    }};
+}
+
 pub fn format_response(
     rows: &[StockRow],
     total_count: Option<i64>,
@@ -49,38 +58,41 @@ pub fn format_record(row: &StockRow) -> Value {
 }
 
 fn format_fundamental(row: &StockRow) -> Value {
-    let mut fields = Map::new();
-    fields.insert("market_cap".into(), optional_number(row.market_cap));
-    fields.insert("forward_pe".into(), optional_number(row.forward_pe));
-    fields.insert("peg".into(), optional_number(row.peg));
-    fields.insert("ps".into(), optional_number(row.ps));
-    fields.insert("pfcf".into(), optional_number(row.pfcf));
-    fields.insert("eps_past_5y".into(), optional_number(row.eps_past_5y));
-    fields.insert("sales_past_5y".into(), optional_number(row.sales_past_5y));
-    fields.insert("roe".into(), optional_number(row.roe));
-    fields.insert("roic".into(), optional_number(row.roic));
-    fields.insert("profit_margin".into(), optional_number(row.profit_margin));
-    fields.insert("gross_margin".into(), optional_number(row.gross_margin));
-    fields.insert("debt_equity".into(), optional_number(row.debt_equity));
-    fields.insert(
-        "eps_quarter_over_quarter".into(),
-        optional_number(row.eps_quarter_over_quarter),
-    );
-    fields.insert(
-        "sales_quarter_over_quarter".into(),
-        optional_number(row.sales_quarter_over_quarter),
-    );
-    fields.insert(
-        "operating_margin".into(),
-        optional_number(row.operating_margin),
-    );
-    fields.insert("short_interest".into(), optional_number(row.short_interest));
-    fields.insert("sma200".into(), optional_number(row.sma200));
-    fields.insert("high_52w".into(), optional_number(row.high_52w));
-    fields.insert("target_price".into(), optional_number(row.target_price));
-    fields.insert(
-        "target_price_upside".into(),
-        optional_number(row.target_price_upside),
+    let mut fields = number_fields!(
+        row,
+        market_cap,
+        forward_pe,
+        peg,
+        ps,
+        pfcf,
+        eps_past_5y,
+        sales_past_5y,
+        roe,
+        roic,
+        profit_margin,
+        gross_margin,
+        debt_equity,
+        eps_quarter_over_quarter,
+        sales_quarter_over_quarter,
+        operating_margin,
+        short_interest,
+        sma200,
+        high_52w,
+        target_price,
+        target_price_upside,
+        market_cap_score,
+        forward_pe_score,
+        peg_score,
+        ps_score,
+        pfcf_score,
+        eps_past_5y_score,
+        sales_past_5y_score,
+        roe_score,
+        roic_score,
+        profit_margin_score,
+        gross_margin_score,
+        debt_equity_score,
+        fundamental_score,
     );
     // The raw stored column, so this stays 0/1 rather than the top-level bool.
     fields.insert(
@@ -90,53 +102,17 @@ fn format_fundamental(row: &StockRow) -> Value {
             None => Value::Null,
         },
     );
-    fields.insert(
-        "market_cap_score".into(),
-        optional_number(row.market_cap_score),
-    );
-    fields.insert(
-        "forward_pe_score".into(),
-        optional_number(row.forward_pe_score),
-    );
-    fields.insert("peg_score".into(), optional_number(row.peg_score));
-    fields.insert("ps_score".into(), optional_number(row.ps_score));
-    fields.insert("pfcf_score".into(), optional_number(row.pfcf_score));
-    fields.insert(
-        "eps_past_5y_score".into(),
-        optional_number(row.eps_past_5y_score),
-    );
-    fields.insert(
-        "sales_past_5y_score".into(),
-        optional_number(row.sales_past_5y_score),
-    );
-    fields.insert("roe_score".into(), optional_number(row.roe_score));
-    fields.insert("roic_score".into(), optional_number(row.roic_score));
-    fields.insert(
-        "profit_margin_score".into(),
-        optional_number(row.profit_margin_score),
-    );
-    fields.insert(
-        "gross_margin_score".into(),
-        optional_number(row.gross_margin_score),
-    );
-    fields.insert(
-        "debt_equity_score".into(),
-        optional_number(row.debt_equity_score),
-    );
-    fields.insert(
-        "fundamental_score".into(),
-        optional_number(row.fundamental_score),
-    );
     Value::Object(fields)
 }
 
 fn format_technical(row: &StockRow) -> Value {
-    json!({
-        "long_term_score": optional_number(row.long_term_score),
-        "mid_term_score": optional_number(row.mid_term_score),
-        "short_term_score": optional_number(row.short_term_score),
-        "technical_score": optional_number(row.technical_score),
-    })
+    Value::Object(number_fields!(
+        row,
+        long_term_score,
+        mid_term_score,
+        short_term_score,
+        technical_score,
+    ))
 }
 
 /// Back out the absolute move from price and the change ratio, falling back to

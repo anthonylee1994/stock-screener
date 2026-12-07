@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::services::fundamental::finviz_custom_screener::{FinvizRow, parse_screener_page};
+use crate::services::fundamental::fundamental_screener_service::FundamentalRowSource;
 
 const SCREENER_URL: &str = "https://finviz.com/screener";
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_4) \
@@ -43,8 +44,25 @@ impl FundamentalScreenerClient {
         FundamentalScreenerClient { client }
     }
 
+    async fn fetch_page(&self, offset: Option<i64>) -> anyhow::Result<String> {
+        let mut request = self
+            .client
+            .get(SCREENER_URL)
+            .query(&[("v", CUSTOM_VIEW)])
+            .query(&[("f", FUNDAMENTAL_FILTERS)])
+            .query(&[("o", DEFAULT_ORDER)])
+            .query(&[("c", custom_columns_param().as_str())]);
+        if let Some(offset) = offset {
+            request = request.query(&[("r", offset.to_string())]);
+        }
+        let response = request.send().await?.error_for_status()?;
+        Ok(response.text().await?)
+    }
+}
+
+impl FundamentalRowSource for FundamentalScreenerClient {
     /// Walk the screener pages until `limit` rows have been collected.
-    pub async fn fetch(&self, limit: i64) -> anyhow::Result<Vec<FinvizRow>> {
+    async fn fetch(&self, limit: i64) -> anyhow::Result<Vec<FinvizRow>> {
         let mut remaining = limit;
         let html = self.fetch_page(None).await?;
         let Some(first_page) = parse_screener_page(&html, None, remaining) else {
@@ -83,21 +101,6 @@ impl FundamentalScreenerClient {
         }
 
         Ok(rows)
-    }
-
-    async fn fetch_page(&self, offset: Option<i64>) -> anyhow::Result<String> {
-        let mut request = self
-            .client
-            .get(SCREENER_URL)
-            .query(&[("v", CUSTOM_VIEW)])
-            .query(&[("f", FUNDAMENTAL_FILTERS)])
-            .query(&[("o", DEFAULT_ORDER)])
-            .query(&[("c", custom_columns_param().as_str())]);
-        if let Some(offset) = offset {
-            request = request.query(&[("r", offset.to_string())]);
-        }
-        let response = request.send().await?.error_for_status()?;
-        Ok(response.text().await?)
     }
 }
 

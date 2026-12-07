@@ -4,29 +4,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-use rusqlite::types::{ToSqlOutput, Value};
-use rusqlite::{Connection, Row, ToSql};
+use rusqlite::Connection;
 
 use crate::models::{SqlValue, StockRow};
+use crate::services::api::screener_service::ScreenerDatabase;
 use crate::utils::screener_rules::SEARCH_COLUMNS;
 use crate::utils::stock_schema::{
-    STOCKS_COLUMNS, STOCKS_NEXT_TABLE, STOCKS_TABLE, create_table_sql, ensure_indexes,
-    ensure_table, quote_identifier,
+    STOCKS_NEXT_TABLE, STOCKS_TABLE, create_table_sql, ensure_indexes, ensure_table,
+    stocks_select_columns_sql,
 };
-use crate::utils::stock_screener_query_builder::StockScreenerQueryBuilder;
+use crate::utils::stock_screener_query_builder as query_builder;
 
 pub const DEFAULT_DATABASE_PATH: &str = "./data/db.sqlite";
-
-impl ToSql for SqlValue {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(match self {
-            SqlValue::Null => ToSqlOutput::Owned(Value::Null),
-            SqlValue::Text(value) => ToSqlOutput::Borrowed(value.as_str().into()),
-            SqlValue::Real(value) => ToSqlOutput::Owned(Value::Real(*value)),
-            SqlValue::Integer(value) => ToSqlOutput::Owned(Value::Integer(*value)),
-        })
-    }
-}
 
 /// Serializes table swaps so a refresh never races another writer.
 fn write_lock() -> &'static Mutex<()> {
@@ -112,65 +101,9 @@ impl StockDatabase {
         let connection = self.connect()?;
         let mut statement = connection.prepare(&format!("SELECT * FROM \"{STOCKS_TABLE}\""))?;
         let rows = statement
-            .query_map([], read_stock_row)?
+            .query_map([], StockRow::from_sql_row)?
             .collect::<rusqlite::Result<Vec<StockRow>>>()?;
         Ok(rows)
-    }
-
-    pub fn read_screener_stocks_with_count(
-        &self,
-        query: &ScreenerQuery,
-    ) -> rusqlite::Result<ScreenerPage> {
-        let connection = self.connect()?;
-        let builder = StockScreenerQueryBuilder;
-
-        let page = if query.tickers.is_empty() {
-            let (search_column, total_count) = self.resolve_search_column_and_count(
-                &connection,
-                &query.sector,
-                &query.market_cap,
-                &query.search,
-                query.potential_stock,
-            )?;
-            let (data_sql, data_params) = builder.build_screener_query(
-                &query.sector,
-                &query.market_cap,
-                &query.search,
-                &query.order,
-                query.ascend,
-                query.limit,
-                query.offset,
-                query.potential_stock,
-                search_column.as_deref(),
-            );
-            ScreenerPage {
-                rows: read_rows(&connection, &data_sql, &data_params)?,
-                total_count,
-            }
-        } else {
-            let (data_sql, data_params) = builder.build_ticker_screener_query(
-                &query.tickers,
-                &query.order,
-                query.ascend,
-                query.limit,
-                query.offset,
-            );
-            let (count_sql, count_params) =
-                builder.build_ticker_screener_count_query(&query.tickers);
-            ScreenerPage {
-                rows: read_rows(&connection, &data_sql, &data_params)?,
-                total_count: read_count(&connection, &count_sql, &count_params)?,
-            }
-        };
-
-        tracing::info!(
-            "stocks table SQL screener rows={} total={} limit={} offset={}",
-            page.rows.len(),
-            page.total_count,
-            query.limit,
-            query.offset
-        );
-        Ok(page)
     }
 
     /// Search one column at a time so a ticker match wins over a company match,
@@ -183,17 +116,21 @@ impl StockDatabase {
         search: &str,
         potential_stock: bool,
     ) -> rusqlite::Result<(Option<String>, i64)> {
-        let builder = StockScreenerQueryBuilder;
         let normalized_search = search.trim();
         if normalized_search.is_empty() {
-            let (sql, params) =
-                builder.build_screener_count_query(sector, market_cap, "", potential_stock, None);
+            let (sql, params) = query_builder::build_screener_count_query(
+                sector,
+                market_cap,
+                "",
+                potential_stock,
+                None,
+            );
             return Ok((None, read_count(connection, &sql, &params)?));
         }
 
         let last_column = SEARCH_COLUMNS.last().copied();
         for search_column in SEARCH_COLUMNS {
-            let (sql, params) = builder.build_screener_count_query(
+            let (sql, params) = query_builder::build_screener_count_query(
                 sector,
                 market_cap,
                 normalized_search,
@@ -247,6 +184,63 @@ impl StockDatabase {
     }
 }
 
+impl ScreenerDatabase for StockDatabase {
+    fn read_screener_stocks_with_count(
+        &self,
+        query: &ScreenerQuery,
+    ) -> rusqlite::Result<ScreenerPage> {
+        let connection = self.connect()?;
+
+        let page = if query.tickers.is_empty() {
+            let (search_column, total_count) = self.resolve_search_column_and_count(
+                &connection,
+                &query.sector,
+                &query.market_cap,
+                &query.search,
+                query.potential_stock,
+            )?;
+            let (data_sql, data_params) = query_builder::build_screener_query(
+                &query.sector,
+                &query.market_cap,
+                &query.search,
+                &query.order,
+                query.ascend,
+                query.limit,
+                query.offset,
+                query.potential_stock,
+                search_column.as_deref(),
+            );
+            ScreenerPage {
+                rows: read_rows(&connection, &data_sql, &data_params)?,
+                total_count,
+            }
+        } else {
+            let (data_sql, data_params) = query_builder::build_ticker_screener_query(
+                &query.tickers,
+                &query.order,
+                query.ascend,
+                query.limit,
+                query.offset,
+            );
+            let (count_sql, count_params) =
+                query_builder::build_ticker_screener_count_query(&query.tickers);
+            ScreenerPage {
+                rows: read_rows(&connection, &data_sql, &data_params)?,
+                total_count: read_count(&connection, &count_sql, &count_params)?,
+            }
+        };
+
+        tracing::info!(
+            "stocks table SQL screener rows={} total={} limit={} offset={}",
+            page.rows.len(),
+            page.total_count,
+            query.limit,
+            query.offset
+        );
+        Ok(page)
+    }
+}
+
 fn insert_stocks(
     connection: &mut Connection,
     table_name: &str,
@@ -254,14 +248,11 @@ fn insert_stocks(
 ) -> rusqlite::Result<()> {
     connection.execute_batch(&create_table_sql(table_name))?;
 
-    let quoted_columns = STOCKS_COLUMNS
-        .iter()
-        .map(|(column, _)| quote_identifier(column))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let placeholders = vec!["?"; STOCKS_COLUMNS.len()].join(", ");
-    let insert_sql =
-        format!("INSERT INTO \"{table_name}\" ({quoted_columns}) VALUES ({placeholders})");
+    let placeholders = vec!["?"; StockRow::COLUMNS.len()].join(", ");
+    let insert_sql = format!(
+        "INSERT INTO \"{table_name}\" ({}) VALUES ({placeholders})",
+        stocks_select_columns_sql()
+    );
 
     let started_at = Instant::now();
     let transaction = connection.transaction()?;
@@ -290,7 +281,10 @@ fn read_rows(
     let started_at = Instant::now();
     let mut statement = connection.prepare(sql)?;
     let rows = statement
-        .query_map(rusqlite::params_from_iter(params.iter()), read_stock_row)?
+        .query_map(
+            rusqlite::params_from_iter(params.iter()),
+            StockRow::from_sql_row,
+        )?
         .collect::<rusqlite::Result<Vec<StockRow>>>()?;
     tracing::debug!(
         "SQL query elapsed_ms={:.2} rows={} sql={}",
@@ -310,68 +304,6 @@ fn read_count(connection: &Connection, sql: &str, params: &[SqlValue]) -> rusqli
 
 pub fn normalize_sql_for_log(sql: &str) -> String {
     sql.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn read_stock_row(row: &Row<'_>) -> rusqlite::Result<StockRow> {
-    Ok(StockRow {
-        ticker: row.get("Ticker")?,
-        company: row.get("Company")?,
-        sector: row.get("Sector")?,
-        market_cap: row.get("Market Cap")?,
-        market_cap_score: row.get("Market Cap Score")?,
-        forward_pe: row.get("Forward P/E")?,
-        forward_pe_score: row.get("Forward P/E Score")?,
-        peg: row.get("PEG")?,
-        peg_score: row.get("PEG Score")?,
-        ps: row.get("P/S")?,
-        ps_score: row.get("P/S Score")?,
-        pfcf: row.get("P/FCF")?,
-        pfcf_score: row.get("P/FCF Score")?,
-        eps_past_5y: row.get("EPS Past 5Y")?,
-        eps_past_5y_score: row.get("EPS Past 5Y Score")?,
-        sales_past_5y: row.get("Sales Past 5Y")?,
-        sales_past_5y_score: row.get("Sales Past 5Y Score")?,
-        eps_quarter_over_quarter: row.get("EPS Quarter Over Quarter")?,
-        sales_quarter_over_quarter: row.get("Sales Quarter Over Quarter")?,
-        roe: row.get("ROE")?,
-        roe_score: row.get("ROE Score")?,
-        roic: row.get("ROIC")?,
-        roic_score: row.get("ROIC Score")?,
-        profit_margin: row.get("Profit Margin")?,
-        profit_margin_score: row.get("Profit Margin Score")?,
-        gross_margin: row.get("Gross Margin")?,
-        gross_margin_score: row.get("Gross Margin Score")?,
-        operating_margin: row.get("Operating Margin")?,
-        debt_equity: row.get("Debt/Equity")?,
-        debt_equity_score: row.get("Debt/Equity Score")?,
-        short_interest: row.get("Short Interest")?,
-        sma200: row.get("200-Day Simple Moving Average")?,
-        high_52w: row.get("52W High")?,
-        target_price: row.get("Target Price")?,
-        target_price_upside: row.get("Target Price Upside")?,
-        potential_stock: row
-            .get::<_, Option<i64>>("Potential Stock")?
-            .map(|value| value != 0),
-        price: row.get("Price")?,
-        change: row.get("Change")?,
-        volume: row.get("Volume")?,
-        quote_price: row.get("Quote Price")?,
-        quote_change: row.get("Quote Change")?,
-        quote_change_percent: row.get("Quote Change Percent")?,
-        quote_volume: row.get("Quote Volume")?,
-        fundamental_score: row.get("Fundamental Score")?,
-        long_term_score: row.get("Long Term Score")?,
-        mid_term_score: row.get("Mid Term Score")?,
-        short_term_score: row.get("Short Term Score")?,
-        technical_score: row.get("Technical Score")?,
-        ema200_distance: row.get("EMA200Distance")?,
-        roc125: row.get("ROC125")?,
-        ema50_distance: row.get("EMA50Distance")?,
-        roc20: row.get("ROC20")?,
-        ppo_slope3: row.get("PPO Slope3")?,
-        rsi14: row.get("RSI14")?,
-        total_score: row.get("Total Score")?,
-    })
 }
 
 #[cfg(test)]

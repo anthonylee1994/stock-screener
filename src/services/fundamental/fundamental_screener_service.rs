@@ -2,20 +2,14 @@
 
 use crate::models::StockRow;
 use crate::services::fundamental::finviz_custom_screener::FinvizRow;
-use crate::services::fundamental::fundamental_data_normalizer::FundamentalDataNormalizer;
-use crate::services::fundamental::fundamental_score_calculator::FundamentalScoreCalculator;
+use crate::services::fundamental::fundamental_data_normalizer;
+use crate::services::fundamental::fundamental_score_calculator;
 use crate::services::fundamental::fundamental_screener_client::FundamentalScreenerClient;
 
 /// Anything that can hand back raw Finviz screener rows.
 #[allow(async_fn_in_trait)]
 pub trait FundamentalRowSource {
     async fn fetch(&self, limit: i64) -> anyhow::Result<Vec<FinvizRow>>;
-}
-
-impl FundamentalRowSource for FundamentalScreenerClient {
-    async fn fetch(&self, limit: i64) -> anyhow::Result<Vec<FinvizRow>> {
-        FundamentalScreenerClient::fetch(self, limit).await
-    }
 }
 
 /// The stage the integrated builder consumes.
@@ -26,8 +20,6 @@ pub trait FundamentalSource {
 
 pub struct FundamentalScreenerService<C: FundamentalRowSource> {
     client: C,
-    normalizer: FundamentalDataNormalizer,
-    score_calculator: FundamentalScoreCalculator,
 }
 
 impl Default for FundamentalScreenerService<FundamentalScreenerClient> {
@@ -38,11 +30,7 @@ impl Default for FundamentalScreenerService<FundamentalScreenerClient> {
 
 impl<C: FundamentalRowSource> FundamentalScreenerService<C> {
     pub fn new(client: C) -> Self {
-        FundamentalScreenerService {
-            client,
-            normalizer: FundamentalDataNormalizer,
-            score_calculator: FundamentalScoreCalculator,
-        }
+        FundamentalScreenerService { client }
     }
 }
 
@@ -55,9 +43,9 @@ impl<C: FundamentalRowSource> FundamentalSource for FundamentalScreenerService<C
                 return Vec::new();
             }
         };
-        let cleaned = self.normalizer.remove_invalid_rows(fetched);
-        let mut normalized = self.normalizer.normalize(cleaned);
-        self.score_calculator.add_score(&mut normalized);
+        let cleaned = fundamental_data_normalizer::remove_invalid_rows(fetched);
+        let mut normalized = fundamental_data_normalizer::normalize(cleaned);
+        fundamental_score_calculator::add_score(&mut normalized);
         normalized
     }
 }

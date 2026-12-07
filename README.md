@@ -1,6 +1,7 @@
 # Stock Screener API
 
-Rust API for an integrated US stock screener, built on Laravel Rust 0.2 (`laravel-rust`). It combines
+Rust API for an integrated US stock screener, built on the core-rs `framework`
+crate from [neowu/core_rs_workspace](https://github.com/neowu/core_rs_workspace). It combines
 Finviz fundamental screening and quote data, Yahoo Finance technical
 indicators, and a weighted total score.
 
@@ -26,19 +27,20 @@ indicators, and a weighted total score.
 
 - Rust 1.90+ (2024 edition)
 - A C toolchain and `cmake`, for the bundled SQLite and TLS crates
+- Network access on the first build, `framework` is a git dependency
 
 ## Project Structure
 
 ```text
 src/
   main.rs                Web server entrypoint
-  app.rs                 Laravel application wiring (services, routes)
+  app.rs                 Framework wiring (state, router, HTTP server, logger)
   models.rs              StockRow / TechnicalRow and their SQLite mapping
   bin/update_stocks.rs   Manual refresh command
   controllers/           HTTP route handlers
   routes/api.rs          Route list (`/screener`, `/auth`; `/up` health check)
-  config/cors.rs         CORS for the API routes
-  testing.rs             Test application used by `#[laravel::test]`
+  config/cors.rs         CORS interceptor and preflight handlers
+  testing.rs             Test server used by the end-to-end tests
   services/
     api/                 API request/response orchestration
     common/              Shared scoring and normalization helpers
@@ -88,6 +90,10 @@ is present. **When `API_TOKEN` is unset, a request that omits `api_token` is
 treated as authorized**, so always set it outside local development.
 
 ## API
+
+Routes are served by the framework HTTP server. `/screener` and `/auth` answer
+CORS preflight (`OPTIONS`) and carry permissive CORS headers on every response.
+`/up` and the framework's own `/health-check` both return `200`.
 
 ### `GET /screener`
 
@@ -348,8 +354,9 @@ Rows without a total score are filtered out before response sorting.
 cargo test
 ```
 
-Unit tests live beside the code they cover; `tests/api.rs` drives the real
-router against a temporary SQLite file.
+Unit tests live beside the code they cover; `tests/api.rs` starts the real
+router on a loopback port through `app::testing::TestServer` and drives it with
+the framework HTTP client against a temporary SQLite file.
 
 ## Dokku
 

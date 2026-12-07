@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use rusqlite::Connection;
 
+use crate::models::StockRow;
 use crate::utils::screener_rules::{
     MIN_VOLUME, POTENTIAL_STOCK_COLUMN, SORT_COLUMN_BY_VALUE, TOTAL_SCORE_COLUMN, VOLUME_COLUMN,
 };
@@ -11,72 +12,13 @@ use crate::utils::screener_rules::{
 pub const STOCKS_TABLE: &str = "stocks";
 pub const STOCKS_NEXT_TABLE: &str = "stocks_next";
 
-/// Column name and SQLite type, in the same order as
-/// [`crate::models::StockRow::sql_values`].
-pub const STOCKS_COLUMNS: &[(&str, &str)] = &[
-    ("Ticker", "TEXT"),
-    ("Company", "TEXT"),
-    ("Sector", "TEXT"),
-    ("Market Cap", "REAL"),
-    ("Market Cap Score", "REAL"),
-    ("Forward P/E", "REAL"),
-    ("Forward P/E Score", "REAL"),
-    ("PEG", "REAL"),
-    ("PEG Score", "REAL"),
-    ("P/S", "REAL"),
-    ("P/S Score", "REAL"),
-    ("P/FCF", "REAL"),
-    ("P/FCF Score", "REAL"),
-    ("EPS Past 5Y", "REAL"),
-    ("EPS Past 5Y Score", "REAL"),
-    ("Sales Past 5Y", "REAL"),
-    ("Sales Past 5Y Score", "REAL"),
-    ("EPS Quarter Over Quarter", "REAL"),
-    ("Sales Quarter Over Quarter", "REAL"),
-    ("ROE", "REAL"),
-    ("ROE Score", "REAL"),
-    ("ROIC", "REAL"),
-    ("ROIC Score", "REAL"),
-    ("Profit Margin", "REAL"),
-    ("Profit Margin Score", "REAL"),
-    ("Gross Margin", "REAL"),
-    ("Gross Margin Score", "REAL"),
-    ("Operating Margin", "REAL"),
-    ("Debt/Equity", "REAL"),
-    ("Debt/Equity Score", "REAL"),
-    ("Short Interest", "REAL"),
-    ("200-Day Simple Moving Average", "REAL"),
-    ("52W High", "REAL"),
-    ("Target Price", "REAL"),
-    ("Target Price Upside", "REAL"),
-    ("Potential Stock", "INTEGER"),
-    ("Price", "REAL"),
-    ("Change", "REAL"),
-    ("Volume", "REAL"),
-    ("Quote Price", "REAL"),
-    ("Quote Change", "REAL"),
-    ("Quote Change Percent", "REAL"),
-    ("Quote Volume", "REAL"),
-    ("Fundamental Score", "REAL"),
-    ("Long Term Score", "REAL"),
-    ("Mid Term Score", "REAL"),
-    ("Short Term Score", "REAL"),
-    ("Technical Score", "REAL"),
-    ("EMA200Distance", "REAL"),
-    ("ROC125", "REAL"),
-    ("EMA50Distance", "REAL"),
-    ("ROC20", "REAL"),
-    ("PPO Slope3", "REAL"),
-    ("RSI14", "REAL"),
-    ("Total Score", "REAL"),
-];
-
 pub fn quote_identifier(value: &str) -> String {
     format!("\"{value}\"")
 }
 
+/// Every persisted column, quoted and in schema order.
 pub fn stocks_select_columns_sql() -> String {
-    STOCKS_COLUMNS
+    StockRow::COLUMNS
         .iter()
         .map(|(column, _)| quote_identifier(column))
         .collect::<Vec<_>>()
@@ -84,7 +26,7 @@ pub fn stocks_select_columns_sql() -> String {
 }
 
 pub fn create_table_sql(table_name: &str) -> String {
-    let columns_sql = STOCKS_COLUMNS
+    let columns_sql = StockRow::COLUMNS
         .iter()
         .map(|(column, column_type)| format!("{} {column_type}", quote_identifier(column)))
         .collect::<Vec<_>>()
@@ -130,7 +72,7 @@ fn index_columns() -> Vec<(&'static str, &'static str)> {
 
 pub fn add_missing_columns(connection: &Connection, table_name: &str) -> rusqlite::Result<()> {
     let existing_columns = fetch_table_columns(connection, table_name)?;
-    for (column, column_type) in STOCKS_COLUMNS {
+    for (column, column_type) in StockRow::COLUMNS {
         if !existing_columns.contains(*column) {
             connection.execute_batch(&format!(
                 "ALTER TABLE \"{table_name}\" ADD COLUMN {} {column_type}",
@@ -155,12 +97,6 @@ pub fn fetch_table_columns(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::StockRow;
-
-    #[test]
-    fn column_list_matches_the_row_layout() {
-        assert_eq!(STOCKS_COLUMNS.len(), StockRow::default().sql_values().len());
-    }
 
     #[test]
     fn builds_a_quoted_create_statement() {
@@ -181,6 +117,6 @@ mod tests {
         let columns = fetch_table_columns(&connection, STOCKS_TABLE).unwrap();
 
         assert!(columns.contains("Company"));
-        assert_eq!(columns.len(), STOCKS_COLUMNS.len());
+        assert_eq!(columns.len(), StockRow::COLUMNS.len());
     }
 }

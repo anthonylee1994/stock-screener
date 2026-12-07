@@ -15,15 +15,6 @@ pub trait ScreenerDatabase {
     ) -> rusqlite::Result<ScreenerPage>;
 }
 
-impl ScreenerDatabase for StockDatabase {
-    fn read_screener_stocks_with_count(
-        &self,
-        query: &ScreenerQuery,
-    ) -> rusqlite::Result<ScreenerPage> {
-        StockDatabase::read_screener_stocks_with_count(self, query)
-    }
-}
-
 pub struct ScreenerService<D: ScreenerDatabase> {
     database: D,
     api_token: Option<String>,

@@ -3,8 +3,8 @@
 use crate::models::TechnicalRow;
 use crate::services::common::percentile_scorer::percentile_score;
 use crate::services::common::score_curver::curve_score;
+use crate::services::common::score_sort::sort_by_score_descending;
 use crate::services::common::series_normalizer::{round_option, round_to};
-use crate::services::fundamental::fundamental_score_calculator::sort_by_score_descending;
 
 /// Each term score averages two percentile-ranked indicators.
 struct TermScore {

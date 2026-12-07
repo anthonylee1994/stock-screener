@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 
 use crate::utils::screener_rules::{normalize_market_cap_value, normalize_sort_value};
-use crate::utils::ticker_normalizer::{TickerInput, normalize_tickers};
+use crate::utils::ticker_normalizer::normalize_tickers;
 
 pub type Payload = Map<String, Value>;
 
@@ -25,22 +25,15 @@ impl<'a> ScreenerRequest<'a> {
     }
 
     pub fn sector(&self) -> String {
-        self.text("sector")
-            .unwrap_or_else(|| DEFAULT_SECTOR.to_string())
+        self.text_or("sector", DEFAULT_SECTOR)
     }
 
     pub fn market_cap(&self) -> String {
-        let value = self
-            .text("market_cap")
-            .unwrap_or_else(|| DEFAULT_MARKET_CAP.to_string());
-        normalize_market_cap_value(&value)
+        normalize_market_cap_value(&self.text_or("market_cap", DEFAULT_MARKET_CAP))
     }
 
     pub fn order(&self) -> String {
-        let value = self
-            .text("order")
-            .unwrap_or_else(|| DEFAULT_ORDER.to_string());
-        normalize_sort_value(&value)
+        normalize_sort_value(&self.text_or("order", DEFAULT_ORDER))
     }
 
     pub fn ascend(&self) -> bool {
@@ -48,17 +41,16 @@ impl<'a> ScreenerRequest<'a> {
     }
 
     pub fn search(&self) -> String {
-        self.text("search").unwrap_or_default()
+        self.text_or("search", "")
     }
 
+    /// Either a comma separated string or a JSON list.
     pub fn tickers(&self) -> Vec<String> {
-        normalize_tickers(match self.payload.get("tickers") {
-            Some(Value::String(text)) => TickerInput::Text(text.clone()),
-            Some(Value::Array(items)) => {
-                TickerInput::List(items.iter().map(value_to_string).collect())
-            }
-            _ => TickerInput::None,
-        })
+        match self.payload.get("tickers") {
+            Some(Value::String(text)) => normalize_tickers(text.split(',')),
+            Some(Value::Array(items)) => normalize_tickers(items.iter().map(value_to_string)),
+            _ => Vec::new(),
+        }
     }
 
     pub fn potential_stock(&self) -> bool {
@@ -78,6 +70,10 @@ impl<'a> ScreenerRequest<'a> {
             None | Some(Value::Null) => None,
             Some(value) => Some(value_to_string(value)),
         }
+    }
+
+    fn text_or(&self, key: &str, default: &str) -> String {
+        self.text(key).unwrap_or_else(|| default.to_string())
     }
 }
 

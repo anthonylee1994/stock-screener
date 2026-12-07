@@ -2,44 +2,36 @@
 
 use std::collections::HashSet;
 
-/// Ticker input as it arrives from an API payload: either a comma separated
-/// string, a JSON list, or nothing at all.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TickerInput {
-    None,
-    Text(String),
-    List(Vec<String>),
-}
-
-impl TickerInput {
-    fn into_parts(self) -> Vec<String> {
-        match self {
-            TickerInput::None => Vec::new(),
-            TickerInput::Text(text) => text.split(',').map(str::to_string).collect(),
-            TickerInput::List(items) => items,
-        }
-    }
-}
-
-pub fn normalize_tickers(tickers: TickerInput) -> Vec<String> {
+/// Trim, upper-case and de-duplicate, keeping the first occurrence of each
+/// ticker and dropping blanks. Accepts a comma separated string or any list.
+pub fn normalize_tickers<I, S>(tickers: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
     let mut normalized_tickers = Vec::new();
     let mut seen_tickers = HashSet::new();
-    for ticker in tickers.into_parts() {
-        let normalized_ticker = ticker.trim().to_uppercase();
-        if normalized_ticker.is_empty() || seen_tickers.contains(&normalized_ticker) {
+    for ticker in tickers {
+        let normalized_ticker = ticker.as_ref().trim().to_uppercase();
+        if normalized_ticker.is_empty() || !seen_tickers.insert(normalized_ticker.clone()) {
             continue;
         }
-        seen_tickers.insert(normalized_ticker.clone());
         normalized_tickers.push(normalized_ticker);
     }
     normalized_tickers
 }
 
-pub fn normalize_ticker_list<S: AsRef<str>>(tickers: &[S]) -> Vec<String> {
-    normalize_tickers(TickerInput::List(
-        tickers
-            .iter()
-            .map(|item| item.as_ref().to_string())
-            .collect(),
-    ))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trims_upper_cases_and_drops_duplicates() {
+        assert_eq!(
+            normalize_tickers(" aapl, MSFT, aapl, , nvda ".split(',')),
+            ["AAPL", "MSFT", "NVDA"]
+        );
+        assert_eq!(normalize_tickers(["nvda", "NVDA"]), ["NVDA"]);
+        assert!(normalize_tickers(Vec::<String>::new()).is_empty());
+    }
 }

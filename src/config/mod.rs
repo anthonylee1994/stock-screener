@@ -1,1 +1,1 @@
-mod cors;
+pub mod cors;

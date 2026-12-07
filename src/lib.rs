@@ -10,4 +10,4 @@ pub mod services;
 pub mod testing;
 pub mod utils;
 
-pub use app::{configure, create, init_logging};
+pub use app::{AppState, init_logging, run};

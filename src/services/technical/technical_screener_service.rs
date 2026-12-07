@@ -4,7 +4,7 @@ use crate::models::TechnicalRow;
 use crate::services::technical::technical_indicator_calculator::calculate_indicators;
 use crate::services::technical::technical_price_client::{PriceSource, TechnicalPriceClient};
 use crate::services::technical::technical_score_calculator::add_scores;
-use crate::utils::ticker_normalizer::normalize_ticker_list;
+use crate::utils::ticker_normalizer::normalize_tickers;
 
 /// The stage the integrated builder consumes.
 #[allow(async_fn_in_trait)]
@@ -30,7 +30,7 @@ impl<P: PriceSource> TechnicalScreenerService<P> {
 
 impl<P: PriceSource> TechnicalSource for TechnicalScreenerService<P> {
     async fn run(&self, tickers: &[String]) -> Vec<TechnicalRow> {
-        let normalized_tickers = normalize_ticker_list(tickers);
+        let normalized_tickers = normalize_tickers(tickers);
         if normalized_tickers.is_empty() {
             return Vec::new();
         }

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::models::StockRow;
 use crate::services::common::percentile_scorer::percentile_score;
 use crate::services::common::score_curver::curve_score;
+use crate::services::common::score_sort::sort_by_score_descending;
 use crate::services::common::series_normalizer::{clip_upper, round_option, round_to};
 
 /// One scored metric: where to read it, where to write its score, whether a
@@ -137,97 +138,90 @@ const QUALITY_SCORE_COLUMNS: &[fn(&StockRow) -> Option<f64>] = &[
     |row| row.profit_margin_score,
 ];
 
-#[derive(Default)]
-pub struct FundamentalScoreCalculator;
+/// Score every metric, combine them, curve and guard the result, then sort by
+/// fundamental score descending.
+pub fn add_score(rows: &mut [StockRow]) {
+    if rows.is_empty() {
+        return;
+    }
 
-impl FundamentalScoreCalculator {
-    /// Score every metric, combine them, curve and guard the result, then sort
-    /// by fundamental score descending.
-    pub fn add_score(&self, rows: &mut [StockRow]) {
-        if rows.is_empty() {
-            return;
-        }
-
-        // The Python version skipped metrics whose column was absent. With a
-        // fixed schema the equivalent is "no metric has a single value".
-        let has_any_metric = SCORE_METRICS
-            .iter()
-            .any(|metric| rows.iter().any(|row| (metric.metric)(row).is_some()));
-        if !has_any_metric {
-            for row in rows.iter_mut() {
-                row.fundamental_score = Some(0.0);
-            }
-            return;
-        }
-
-        let sectors: Vec<Option<String>> = rows
-            .iter()
-            .map(|row| normalize_sector(row.sector.as_deref()))
-            .collect();
-        let mut weighted_score = vec![0.0; rows.len()];
-
-        for metric in SCORE_METRICS {
-            let values: Vec<Option<f64>> = rows.iter().map(|row| (metric.metric)(row)).collect();
-            let raw_score = self.score_column(&values, metric.higher_is_better, &sectors);
-            for (index, row) in rows.iter_mut().enumerate() {
-                (metric.set_score)(row, Some(round_to(raw_score[index], 2)));
-                weighted_score[index] += raw_score[index] * metric.weight;
-            }
-        }
-
-        let curved = curve_score(
-            &weighted_score
-                .iter()
-                .map(|score| Some(round_to(*score, 2)))
-                .collect::<Vec<_>>(),
-        );
-        for (index, row) in rows.iter_mut().enumerate() {
-            row.fundamental_score = round_option(curved[index], 2);
-        }
+    // The Python version skipped metrics whose column was absent. With a
+    // fixed schema the equivalent is "no metric has a single value".
+    let has_any_metric = SCORE_METRICS
+        .iter()
+        .any(|metric| rows.iter().any(|row| (metric.metric)(row).is_some()));
+    if !has_any_metric {
         for row in rows.iter_mut() {
-            row.fundamental_score = apply_score_guardrails(row);
+            row.fundamental_score = Some(0.0);
         }
-
-        sort_by_score_descending(rows, |row| row.fundamental_score);
+        return;
     }
 
-    /// Percentile inside the row's sector when that sector has enough samples,
-    /// otherwise the whole-market percentile.
-    fn score_column(
-        &self,
-        values: &[Option<f64>],
-        higher_is_better: bool,
-        sectors: &[Option<String>],
-    ) -> Vec<f64> {
-        let global_score = percentile_score(values, higher_is_better);
-        let mut sector_score: Vec<Option<f64>> = vec![None; values.len()];
+    let sectors: Vec<Option<String>> = rows
+        .iter()
+        .map(|row| normalize_sector(row.sector.as_deref()))
+        .collect();
+    let mut weighted_score = vec![0.0; rows.len()];
 
-        let mut indexes_by_sector: HashMap<&str, Vec<usize>> = HashMap::new();
-        for (index, sector) in sectors.iter().enumerate() {
-            if let Some(sector) = sector {
-                indexes_by_sector.entry(sector).or_default().push(index);
-            }
+    for metric in SCORE_METRICS {
+        let values: Vec<Option<f64>> = rows.iter().map(|row| (metric.metric)(row)).collect();
+        let raw_score = score_column(&values, metric.higher_is_better, &sectors);
+        for (index, row) in rows.iter_mut().enumerate() {
+            (metric.set_score)(row, Some(round_to(raw_score[index], 2)));
+            weighted_score[index] += raw_score[index] * metric.weight;
         }
-
-        for indexes in indexes_by_sector.values() {
-            let sector_values: Vec<Option<f64>> =
-                indexes.iter().map(|index| values[*index]).collect();
-            let sample_size = sector_values.iter().filter(|value| value.is_some()).count();
-            if sample_size < MIN_SECTOR_SCORE_SAMPLE_SIZE {
-                continue;
-            }
-            let scores = percentile_score(&sector_values, higher_is_better);
-            for (position, index) in indexes.iter().enumerate() {
-                sector_score[*index] = Some(scores[position]);
-            }
-        }
-
-        sector_score
-            .into_iter()
-            .enumerate()
-            .map(|(index, score)| score.unwrap_or(global_score[index]))
-            .collect()
     }
+
+    let curved = curve_score(
+        &weighted_score
+            .iter()
+            .map(|score| Some(round_to(*score, 2)))
+            .collect::<Vec<_>>(),
+    );
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.fundamental_score = round_option(curved[index], 2);
+    }
+    for row in rows.iter_mut() {
+        row.fundamental_score = apply_score_guardrails(row);
+    }
+
+    sort_by_score_descending(rows, |row| row.fundamental_score);
+}
+
+/// Percentile inside the row's sector when that sector has enough samples,
+/// otherwise the whole-market percentile.
+fn score_column(
+    values: &[Option<f64>],
+    higher_is_better: bool,
+    sectors: &[Option<String>],
+) -> Vec<f64> {
+    let global_score = percentile_score(values, higher_is_better);
+    let mut sector_score: Vec<Option<f64>> = vec![None; values.len()];
+
+    let mut indexes_by_sector: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, sector) in sectors.iter().enumerate() {
+        if let Some(sector) = sector {
+            indexes_by_sector.entry(sector).or_default().push(index);
+        }
+    }
+
+    for indexes in indexes_by_sector.values() {
+        let sector_values: Vec<Option<f64>> = indexes.iter().map(|index| values[*index]).collect();
+        let sample_size = sector_values.iter().filter(|value| value.is_some()).count();
+        if sample_size < MIN_SECTOR_SCORE_SAMPLE_SIZE {
+            continue;
+        }
+        let scores = percentile_score(&sector_values, higher_is_better);
+        for (position, index) in indexes.iter().enumerate() {
+            sector_score[*index] = Some(scores[position]);
+        }
+    }
+
+    sector_score
+        .into_iter()
+        .enumerate()
+        .map(|(index, score)| score.unwrap_or(global_score[index]))
+        .collect()
 }
 
 fn normalize_sector(sector: Option<&str>) -> Option<String> {
@@ -269,18 +263,6 @@ fn average_score(row: &StockRow, columns: &[fn(&StockRow) -> Option<f64>]) -> f6
         return 0.0;
     }
     scores.iter().sum::<f64>() / scores.len() as f64
-}
-
-/// Stable sort, highest score first, missing scores last.
-pub fn sort_by_score_descending<T>(rows: &mut [T], score: fn(&T) -> Option<f64>) {
-    rows.sort_by(|left, right| match (score(left), score(right)) {
-        (Some(left), Some(right)) => right
-            .partial_cmp(&left)
-            .unwrap_or(std::cmp::Ordering::Equal),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    });
 }
 
 #[cfg(test)]
@@ -354,7 +336,7 @@ mod tests {
             },
         ];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
 
         let tickers: Vec<&str> = rows.iter().map(StockRow::ticker_str).collect();
         assert_eq!(tickers, ["STRONG", "WEAK"]);
@@ -400,7 +382,7 @@ mod tests {
             sector_row("ENERGY_BOTTOM", "Energy", 50.0),
         ];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
         let scores = score_by_ticker(&rows, |row| row.roe_score);
 
         assert_eq!(scores["TECH_TOP"], 100.0);
@@ -421,7 +403,7 @@ mod tests {
             sector_row("MISSING_SECTOR", " ", 50.0),
         ];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
         let scores = score_by_ticker(&rows, |row| row.roe_score);
 
         assert_eq!(scores["HEALTH_ONLY"], 100.0);
@@ -465,7 +447,7 @@ mod tests {
             guardrail_row("PEER_HIGH", 3.0, 3.0, 3.0, 3.0),
         ];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
         let scores = score_by_ticker(&rows, |row| row.fundamental_score);
 
         assert!(scores["INSUFFICIENT_CORE"] <= 60.0);
@@ -482,7 +464,7 @@ mod tests {
             guardrail_row("PEER_HIGH", 50.0, 50.0, 50.0, 1.0),
         ];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
         let scores = score_by_ticker(&rows, |row| row.fundamental_score);
 
         assert!(scores["WEAK_CORE"] <= 75.0);
@@ -499,7 +481,7 @@ mod tests {
             guardrail_row("PEER_HIGH", 50.0, 50.0, 50.0, 1.0),
         ];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
         let scores = score_by_ticker(&rows, |row| row.fundamental_score);
 
         assert!(scores["WEAK_QUALITY"] <= 70.0);
@@ -541,7 +523,7 @@ mod tests {
             },
         ];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
         let scores = score_by_ticker(&rows, |row| row.fundamental_score);
 
         assert_eq!(scores["EXPENSIVE_GROWTH"], 85.0);
@@ -583,7 +565,7 @@ mod tests {
             },
         ];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
 
         let scores: Vec<Option<f64>> = rows.iter().map(|row| row.fundamental_score).collect();
         assert_eq!(scores, vec![Some(100.0), Some(50.0), Some(0.0)]);
@@ -593,7 +575,7 @@ mod tests {
     fn handles_rows_without_any_scoreable_metric() {
         let mut rows = vec![stock("AAPL")];
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
 
         assert_eq!(rows[0].fundamental_score, Some(0.0));
     }
@@ -602,7 +584,7 @@ mod tests {
     fn leaves_empty_input_alone() {
         let mut rows: Vec<StockRow> = Vec::new();
 
-        FundamentalScoreCalculator.add_score(&mut rows);
+        add_score(&mut rows);
 
         assert!(rows.is_empty());
     }

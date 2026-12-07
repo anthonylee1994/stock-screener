@@ -25,7 +25,7 @@ COPY --from=builder /app/target/release/update_stocks /usr/local/bin/update_stoc
 
 RUN mkdir -p /app/data && ln -s /app/data /data
 
-# Laravel listens on 127.0.0.1:8000 unless told otherwise.
+# The server listens on 127.0.0.1:8000 unless told otherwise.
 ENV SERVER_HOST=0.0.0.0 SERVER_PORT=3000
 EXPOSE 3000
 

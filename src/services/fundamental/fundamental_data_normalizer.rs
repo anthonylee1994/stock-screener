@@ -48,69 +48,64 @@ pub fn canonical_column(header: &str) -> &str {
 /// Rows keyed by canonical column name.
 type CanonicalRow = HashMap<String, FinvizCell>;
 
-#[derive(Default)]
-pub struct FundamentalDataNormalizer;
-
-impl FundamentalDataNormalizer {
-    /// Drop rows whose ticker is blank or missing.
-    pub fn remove_invalid_rows(&self, rows: Vec<FinvizRow>) -> Vec<FinvizRow> {
-        if rows.is_empty() {
-            return rows;
-        }
-        // A missing Ticker header means Finviz never returned that column, so
-        // there is nothing to filter on and every row is kept.
-        if !rows.iter().any(|row| row.contains_key("Ticker")) {
-            return rows;
-        }
-        rows.into_iter()
-            .filter(|row| {
-                row.get("Ticker")
-                    .and_then(FinvizCell::text)
-                    .is_some_and(|ticker| !ticker.trim().is_empty())
-            })
-            .collect()
+/// Drop rows whose ticker is blank or missing.
+pub fn remove_invalid_rows(rows: Vec<FinvizRow>) -> Vec<FinvizRow> {
+    if rows.is_empty() {
+        return rows;
     }
-
-    pub fn normalize(&self, rows: Vec<FinvizRow>) -> Vec<StockRow> {
-        rows.into_iter()
-            .map(|row| self.normalize_row(&to_canonical_row(row)))
-            .collect()
+    // A missing Ticker header means Finviz never returned that column, so
+    // there is nothing to filter on and every row is kept.
+    if !rows.iter().any(|row| row.contains_key("Ticker")) {
+        return rows;
     }
+    rows.into_iter()
+        .filter(|row| {
+            row.get("Ticker")
+                .and_then(FinvizCell::text)
+                .is_some_and(|ticker| !ticker.trim().is_empty())
+        })
+        .collect()
+}
 
-    fn normalize_row(&self, row: &CanonicalRow) -> StockRow {
-        let price = numeric(row, "Price");
-        let target_price = round_option(numeric(row, "Target Price"), 4);
-        let target_price_upside = target_price_upside(row, target_price, price);
+pub fn normalize(rows: Vec<FinvizRow>) -> Vec<StockRow> {
+    rows.into_iter()
+        .map(|row| normalize_row(&to_canonical_row(row)))
+        .collect()
+}
 
-        StockRow {
-            ticker: text(row, "Ticker"),
-            company: text(row, "Company"),
-            sector: text(row, "Sector"),
-            market_cap: round_option(numeric(row, "Market Cap"), 4),
-            forward_pe: round_option(numeric(row, "Forward P/E"), 4),
-            peg: round_option(numeric(row, "PEG"), 4),
-            ps: round_option(numeric(row, "P/S"), 4),
-            pfcf: round_option(numeric(row, "P/FCF"), 4),
-            eps_past_5y: round_option(percent(row, "EPS Past 5Y"), 4),
-            sales_past_5y: round_option(percent(row, "Sales Past 5Y"), 4),
-            eps_quarter_over_quarter: round_option(percent(row, "EPS Quarter Over Quarter"), 4),
-            sales_quarter_over_quarter: round_option(percent(row, "Sales Quarter Over Quarter"), 4),
-            roe: round_option(percent(row, "ROE"), 4),
-            roic: round_option(percent(row, "ROIC"), 4),
-            profit_margin: round_option(percent(row, "Profit Margin"), 4),
-            gross_margin: round_option(percent(row, "Gross Margin"), 4),
-            operating_margin: round_option(percent(row, "Operating Margin"), 4),
-            debt_equity: round_option(numeric(row, "Debt/Equity"), 4),
-            short_interest: round_option(percent(row, "Short Interest"), 4),
-            sma200: round_option(percent(row, "200-Day Simple Moving Average"), 4),
-            high_52w: round_option(percent(row, "52W High"), 4),
-            target_price,
-            target_price_upside: round_option(target_price_upside, 4),
-            price,
-            change: numeric(row, "Change"),
-            volume: numeric(row, "Volume"),
-            ..StockRow::default()
-        }
+fn normalize_row(row: &CanonicalRow) -> StockRow {
+    let price = numeric(row, "Price");
+    let target_price = round_option(numeric(row, "Target Price"), 4);
+    let target_price_upside = target_price_upside(row, target_price, price);
+
+    StockRow {
+        ticker: text(row, "Ticker"),
+        company: text(row, "Company"),
+        sector: text(row, "Sector"),
+        market_cap: round_option(numeric(row, "Market Cap"), 4),
+        forward_pe: round_option(numeric(row, "Forward P/E"), 4),
+        peg: round_option(numeric(row, "PEG"), 4),
+        ps: round_option(numeric(row, "P/S"), 4),
+        pfcf: round_option(numeric(row, "P/FCF"), 4),
+        eps_past_5y: round_option(percent(row, "EPS Past 5Y"), 4),
+        sales_past_5y: round_option(percent(row, "Sales Past 5Y"), 4),
+        eps_quarter_over_quarter: round_option(percent(row, "EPS Quarter Over Quarter"), 4),
+        sales_quarter_over_quarter: round_option(percent(row, "Sales Quarter Over Quarter"), 4),
+        roe: round_option(percent(row, "ROE"), 4),
+        roic: round_option(percent(row, "ROIC"), 4),
+        profit_margin: round_option(percent(row, "Profit Margin"), 4),
+        gross_margin: round_option(percent(row, "Gross Margin"), 4),
+        operating_margin: round_option(percent(row, "Operating Margin"), 4),
+        debt_equity: round_option(numeric(row, "Debt/Equity"), 4),
+        short_interest: round_option(percent(row, "Short Interest"), 4),
+        sma200: round_option(percent(row, "200-Day Simple Moving Average"), 4),
+        high_52w: round_option(percent(row, "52W High"), 4),
+        target_price,
+        target_price_upside: round_option(target_price_upside, 4),
+        price,
+        change: numeric(row, "Change"),
+        volume: numeric(row, "Volume"),
+        ..StockRow::default()
     }
 }
 
@@ -200,7 +195,7 @@ mod tests {
             ("Price", "200.25"),
         ]);
 
-        let normalized = FundamentalDataNormalizer.normalize(vec![row]);
+        let normalized = normalize(vec![row]);
         let stock = &normalized[0];
 
         assert_eq!(stock.market_cap, Some(1234.567));
@@ -231,7 +226,7 @@ mod tests {
             .into_iter()
             .collect();
 
-        let normalized = FundamentalDataNormalizer.normalize(vec![row]);
+        let normalized = normalize(vec![row]);
 
         assert_eq!(normalized[0].change, Some(-0.0117));
     }
@@ -242,7 +237,7 @@ mod tests {
             .into_iter()
             .collect();
 
-        let normalized = FundamentalDataNormalizer.normalize(vec![row]);
+        let normalized = normalize(vec![row]);
 
         assert_eq!(normalized[0].roe, Some(0.125));
     }
@@ -254,7 +249,7 @@ mod tests {
             text_row(&[("Ticker", " ")]),
         ];
 
-        let cleaned = FundamentalDataNormalizer.remove_invalid_rows(rows);
+        let cleaned = remove_invalid_rows(rows);
 
         assert_eq!(cleaned.len(), 1);
         assert_eq!(cleaned[0].get("Ticker").unwrap().text(), Some("AAPL"));
@@ -264,14 +259,14 @@ mod tests {
     fn keeps_rows_when_the_ticker_column_is_missing() {
         let rows = vec![text_row(&[("Company", "Apple")])];
 
-        assert_eq!(FundamentalDataNormalizer.remove_invalid_rows(rows).len(), 1);
+        assert_eq!(remove_invalid_rows(rows).len(), 1);
     }
 
     #[test]
     fn does_not_derive_upside_without_both_inputs() {
         let rows = vec![text_row(&[("Price", "110")])];
 
-        let normalized = FundamentalDataNormalizer.normalize(rows);
+        let normalized = normalize(rows);
 
         assert_eq!(normalized[0].target_price_upside, None);
     }
