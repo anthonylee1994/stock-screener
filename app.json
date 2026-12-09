@@ -1,0 +1,8 @@
+{
+  "cron": [
+    {
+      "command": "update_stocks",
+      "schedule": "15 8 * * *"
+    }
+  ]
+}
